@@ -1,12 +1,14 @@
 import { ObjectId } from "mongodb";
-import { requireRole, getDb } from "../../../../lib/api-helpers";
+import { getDb, getUser } from "../../../../lib/api-helpers";
 import { delPattern } from "../../../../lib/redis";
 
 export default async function handler(req, res) {
   try {
     // ✅ Only ADMIN allowed
-    const user = await requireRole(req, res, ["admin"]);
-    if (!user) return;
+    const user = getUser(req);
+    if (!user || user.role !== "admin") {
+      return res.status(401).json({ error: "Unauthorized: admin role required" });
+    }
 
     const {
       query: { id },
@@ -98,6 +100,41 @@ export default async function handler(req, res) {
             .catch(() => {});
         }
 
+        // 📝 Archive into deleted_payments collection
+        try {
+          await db.collection("deleted_payments").insertOne({
+            deleteType: "single_call",
+            paymentId: String(payment._id),
+            techUsername: payment.techUsername || "",
+            receiver: payment.receiver || "",
+            mode: payment.mode || "",
+            deletedCall: {
+              callId: targetCall.callId || null,
+              clientName: targetCall.clientName || "",
+              phone: targetCall.phone || "",
+              address: targetCall.address || "",
+              type: targetCall.type || "",
+              price: Number(targetCall.price || 0),
+              onlineAmount: Number(targetCall.onlineAmount || 0),
+              cashAmount: Number(targetCall.cashAmount || 0),
+            },
+            deletedAmounts: {
+              online: Number(targetCall.onlineAmount || 0),
+              cash: Number(targetCall.cashAmount || 0),
+              total: Number(targetCall.onlineAmount || 0) + Number(targetCall.cashAmount || 0),
+            },
+            remainingCallsCount: remainingCalls.length,
+            deletedBy: {
+              username: user?.username || user?.name || "admin",
+              role: user?.role || "admin",
+            },
+            deletedAt: new Date(),
+            originalCreatedAt: payment.createdAt || null,
+          });
+        } catch (logErr) {
+          console.error("Failed to write deleted_payments log:", logErr);
+        }
+
         // Invalidate Redis caches
         await Promise.all([
           delPattern("admin:payments:*").catch(() => {}),
@@ -140,6 +177,32 @@ export default async function handler(req, res) {
 
       // ❌ Delete whole payment
       await paymentsCol.deleteOne({ _id: new ObjectId(id) });
+
+      // 📝 Archive into deleted_payments collection
+      try {
+        await db.collection("deleted_payments").insertOne({
+          deleteType: "whole_payment",
+          paymentId: String(payment._id),
+          techUsername: payment.techUsername || "",
+          receiver: payment.receiver || "",
+          mode: payment.mode || "",
+          deletedCalls: Array.isArray(payment.calls) ? payment.calls : [],
+          deletedAmounts: {
+            online: Number(payment.onlineAmount || 0),
+            cash: Number(payment.cashAmount || 0),
+            total: Number(payment.onlineAmount || 0) + Number(payment.cashAmount || 0),
+          },
+          callsCount: Array.isArray(payment.calls) ? payment.calls.length : 0,
+          deletedBy: {
+            username: user?.username || user?.name || "admin",
+            role: user?.role || "admin",
+          },
+          deletedAt: new Date(),
+          originalCreatedAt: payment.createdAt || null,
+        });
+      } catch (logErr) {
+        console.error("Failed to write deleted_payments log:", logErr);
+      }
 
       if (Array.isArray(payment.calls)) {
         const callsCol = db.collection("forwarded_calls");
