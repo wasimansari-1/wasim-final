@@ -25,6 +25,7 @@ export default function Payments() {
 
   const [viewItem, setViewItem] = useState(null);
   const [deleting, setDeleting] = useState(false); // <-- delete loading state
+  const [deletingCallIndex, setDeletingCallIndex] = useState(null); // <-- single call delete state
 
   // ---------------- HELPERS ----------------
   const formatDateTime = (d) => new Date(d).toLocaleString();
@@ -202,6 +203,92 @@ export default function Payments() {
       toast.error(err?.message || "Delete failed");
     } finally {
       setDeleting(false);
+    }
+  }
+
+  // ---------------- DELETE SINGLE CALL PAYMENT ----------------
+  async function handleDeleteSingleCall(callIndex) {
+    if (!viewItem || !viewItem._id) {
+      toast.error("No payment selected");
+      return;
+    }
+    const call = viewItem.calls?.[callIndex];
+    if (!call) return;
+
+    const label = call.clientName || call.phone || `Call #${callIndex + 1}`;
+    const ok = window.confirm(
+      `Are you sure you want to delete payment for "${label}"? This action cannot be undone.`
+    );
+    if (!ok) return;
+
+    setDeletingCallIndex(callIndex);
+    try {
+      const qs = new URLSearchParams({
+        callIndex: String(callIndex),
+      });
+      if (call.callId) {
+        qs.set("callId", String(call.callId));
+      }
+
+      const r = await fetch(
+        `/api/admin/payments/${encodeURIComponent(viewItem._id)}?${qs.toString()}`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+        }
+      );
+
+      let respBody = null;
+      try {
+        respBody = await r.json();
+      } catch (e) {}
+
+      if (!r.ok) {
+        const msg =
+          (respBody && respBody.error) ||
+          (respBody && respBody.message) ||
+          "Delete failed";
+        throw new Error(msg);
+      }
+
+      const online = Number(call.onlineAmount || 0);
+      const cash = Number(call.cashAmount || 0);
+      const total = online + cash;
+
+      if (respBody?.deletedWholePayment || !respBody?.updatedPayment) {
+        setItems((prev) =>
+          prev.filter((it) => String(it._id) !== String(viewItem._id))
+        );
+        setSum((prev) => ({
+          online: Math.max(0, Number(prev.online || 0) - online),
+          cash: Math.max(0, Number(prev.cash || 0) - cash),
+          total: Math.max(0, Number(prev.total || 0) - total),
+        }));
+        toast.success("Payment deleted");
+        setViewItem(null);
+      } else {
+        const updated = respBody.updatedPayment;
+        setViewItem(updated);
+
+        setItems((prev) =>
+          prev.map((it) =>
+            String(it._id) === String(viewItem._id) ? updated : it
+          )
+        );
+
+        setSum((prev) => ({
+          online: Math.max(0, Number(prev.online || 0) - online),
+          cash: Math.max(0, Number(prev.cash || 0) - cash),
+          total: Math.max(0, Number(prev.total || 0) - total),
+        }));
+
+        toast.success("Call payment deleted");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error(err?.message || "Delete failed");
+    } finally {
+      setDeletingCallIndex(null);
     }
   }
 
@@ -783,6 +870,7 @@ export default function Payments() {
                             <th className="p-2 text-right">Online</th>
                             <th className="p-2 text-right">Cash</th>
                             <th className="p-2 text-right">Total</th>
+                            <th className="p-2 text-center">Action</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -790,6 +878,7 @@ export default function Payments() {
                             const online = Number(c.onlineAmount || 0);
                             const cash = Number(c.cashAmount || 0);
                             const total = online + cash;
+                            const isDeletingThis = deletingCallIndex === i;
                             return (
                               <tr
                                 key={i}
@@ -819,6 +908,16 @@ export default function Payments() {
                                 <td className="p-2 text-right font-semibold text-slate-900">
                                   ₹{total}
                                 </td>
+                                <td className="p-2 text-center">
+                                  <button
+                                    onClick={() => handleDeleteSingleCall(i)}
+                                    disabled={deletingCallIndex !== null || deleting}
+                                    title="Delete this single payment"
+                                    className="inline-flex items-center justify-center px-2 py-1 text-[11px] font-semibold text-red-600 bg-red-50 hover:bg-red-100 active:scale-95 rounded-lg border border-red-200 transition disabled:opacity-50"
+                                  >
+                                    {isDeletingThis ? "Deleting..." : "Delete"}
+                                  </button>
+                                </td>
                               </tr>
                             );
                           })}
@@ -832,6 +931,7 @@ export default function Payments() {
                         const online = Number(c.onlineAmount || 0);
                         const cash = Number(c.cashAmount || 0);
                         const total = online + cash;
+                        const isDeletingThis = deletingCallIndex === i;
                         return (
                           <div
                             key={i}
@@ -887,13 +987,23 @@ export default function Payments() {
                                   </span>
                                 </div>
                               </div>
-                              <div className="text-right">
-                                <div className="text-[10px] text-slate-500">
-                                  Total
+                              <div className="flex items-center gap-2">
+                                <div className="text-right">
+                                  <div className="text-[10px] text-slate-500">
+                                    Total
+                                  </div>
+                                  <div className="text-sm font-bold text-slate-900">
+                                    ₹{total}
+                                  </div>
                                 </div>
-                                <div className="text-sm font-bold text-slate-900">
-                                  ₹{total}
-                                </div>
+                                <button
+                                  onClick={() => handleDeleteSingleCall(i)}
+                                  disabled={deletingCallIndex !== null || deleting}
+                                  title="Delete this single payment"
+                                  className="inline-flex items-center justify-center px-2 py-1 text-[11px] font-semibold text-red-600 bg-red-50 hover:bg-red-100 active:scale-95 rounded-lg border border-red-200 transition disabled:opacity-50"
+                                >
+                                  {isDeletingThis ? "Deleting..." : "Delete"}
+                                </button>
                               </div>
                             </div>
                           </div>

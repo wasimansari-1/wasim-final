@@ -1,5 +1,6 @@
 import { ObjectId } from "mongodb";
 import { requireRole, getDb } from "../../../../lib/api-helpers";
+import { delPattern } from "../../../../lib/redis";
 
 export default async function handler(req, res) {
   try {
@@ -27,11 +28,149 @@ export default async function handler(req, res) {
         return res.status(404).json({ error: "Payment not found" });
       }
 
-      // ❌ Delete payment
+      const qIndex = req.query.callIndex ?? req.body?.callIndex;
+      const qCallId = req.query.callId ?? req.body?.callId;
+      const isSingleDelete = qIndex !== undefined || qCallId !== undefined;
+
+      if (isSingleDelete) {
+        const calls = Array.isArray(payment.calls) ? payment.calls : [];
+        let targetIndex = -1;
+
+        if (qIndex !== undefined && qIndex !== null && !isNaN(Number(qIndex))) {
+          const idx = Number(qIndex);
+          if (idx >= 0 && idx < calls.length) {
+            targetIndex = idx;
+          }
+        }
+
+        if (targetIndex === -1 && qCallId) {
+          targetIndex = calls.findIndex((c) => String(c.callId) === String(qCallId));
+        }
+
+        if (targetIndex === -1) {
+          return res.status(400).json({ error: "Target call not found in this payment" });
+        }
+
+        const targetCall = calls[targetIndex];
+        const remainingCalls = calls.filter((_, idx) => idx !== targetIndex);
+
+        // If no calls left, delete the whole payment document
+        if (remainingCalls.length === 0) {
+          await paymentsCol.deleteOne({ _id: new ObjectId(id) });
+        } else {
+          // Recompute sums
+          const newOnlineAmount = remainingCalls.reduce(
+            (sum, c) => sum + Number(c.onlineAmount || 0),
+            0
+          );
+          const newCashAmount = remainingCalls.reduce(
+            (sum, c) => sum + Number(c.cashAmount || 0),
+            0
+          );
+          const newTotalAmount = newOnlineAmount + newCashAmount;
+
+          await paymentsCol.updateOne(
+            { _id: new ObjectId(id) },
+            {
+              $set: {
+                calls: remainingCalls,
+                onlineAmount: newOnlineAmount,
+                cashAmount: newCashAmount,
+                totalAmount: newTotalAmount,
+              },
+            }
+          );
+        }
+
+        // Revert call in forwarded_calls if callId exists
+        if (targetCall.callId) {
+          const callsCol = db.collection("forwarded_calls");
+          const callFilter = ObjectId.isValid(targetCall.callId)
+            ? { _id: new ObjectId(targetCall.callId) }
+            : { _id: targetCall.callId };
+
+          await callsCol
+            .updateOne(callFilter, {
+              $set: { paymentStatus: "Pending" },
+              $unset: { paymentRef: "", paymentAt: "" },
+              $pull: { payments: { paymentId: String(payment._id) } },
+            })
+            .catch(() => {});
+        }
+
+        // Invalidate Redis caches
+        await Promise.all([
+          delPattern("admin:payments:*").catch(() => {}),
+          delPattern("tech:payment-check:*").catch(() => {}),
+          delPattern("tech:calls:*").catch(() => {}),
+          delPattern("admin:summary:*").catch(() => {}),
+        ]);
+
+        if (remainingCalls.length === 0) {
+          return res.status(200).json({
+            success: true,
+            deletedWholePayment: true,
+            message: "Payment deleted successfully",
+          });
+        }
+
+        const finalOnline = remainingCalls.reduce(
+          (sum, c) => sum + Number(c.onlineAmount || 0),
+          0
+        );
+        const finalCash = remainingCalls.reduce(
+          (sum, c) => sum + Number(c.cashAmount || 0),
+          0
+        );
+
+        return res.status(200).json({
+          success: true,
+          deletedWholePayment: false,
+          updatedPayment: {
+            ...payment,
+            _id: payment._id.toString(),
+            calls: remainingCalls,
+            onlineAmount: finalOnline,
+            cashAmount: finalCash,
+            totalAmount: finalOnline + finalCash,
+          },
+          message: "Single call payment deleted successfully",
+        });
+      }
+
+      // ❌ Delete whole payment
       await paymentsCol.deleteOne({ _id: new ObjectId(id) });
+
+      if (Array.isArray(payment.calls)) {
+        const callsCol = db.collection("forwarded_calls");
+        for (const c of payment.calls) {
+          if (c.callId) {
+            const callFilter = ObjectId.isValid(c.callId)
+              ? { _id: new ObjectId(c.callId) }
+              : { _id: c.callId };
+
+            await callsCol
+              .updateOne(callFilter, {
+                $set: { paymentStatus: "Pending" },
+                $unset: { paymentRef: "", paymentAt: "" },
+                $pull: { payments: { paymentId: String(payment._id) } },
+              })
+              .catch(() => {});
+          }
+        }
+      }
+
+      // Invalidate Redis caches
+      await Promise.all([
+        delPattern("admin:payments:*").catch(() => {}),
+        delPattern("tech:payment-check:*").catch(() => {}),
+        delPattern("tech:calls:*").catch(() => {}),
+        delPattern("admin:summary:*").catch(() => {}),
+      ]);
 
       return res.status(200).json({
         success: true,
+        deletedWholePayment: true,
         message: "Payment deleted successfully",
       });
     }
