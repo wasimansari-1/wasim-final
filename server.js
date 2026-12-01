@@ -2,6 +2,7 @@
 // Custom Next.js + Express server to serve persistent uploads
 // Usage: NODE_ENV=production node server.js
 const express = require("express");
+const http = require("http");
 const next = require("next");
 const path = require("path");
 const fs = require("fs");
@@ -55,5 +56,16 @@ app.prepare().then(() => {
     if (err) throw err;
     console.log(`> Ready on http://localhost:${PORT} (dev=${dev})`);
     console.log(`> Serving uploads from ${UPLOADS_DIR}`);
+
+    // Trigger WhatsApp scheduler initialization via Next.js runtime on server boot
+    setTimeout(() => {
+      http
+        .get(`http://127.0.0.1:${PORT}/api/admin/whatsapp-report/cron`, (resp) => {
+          resp.resume();
+        })
+        .on("error", (e) => {
+          console.error("Failed to initialize WhatsApp Scheduler:", e.message);
+        });
+    }, 3000);
   });
 });
