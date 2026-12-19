@@ -28,6 +28,7 @@ export default requireRole("admin")(async (req, res) => {
       timeZone,
       status,
       techId,
+      chooseCall,
     } = body;
 
     const rawId = _id || id;
@@ -57,6 +58,7 @@ export default requireRole("admin")(async (req, res) => {
     if (price !== undefined) updateDoc.price = Number(price) || 0;
     if (type !== undefined) updateDoc.type = String(type).trim();
     if (timeZone !== undefined) updateDoc.timeZone = String(timeZone).trim();
+    if (chooseCall !== undefined && chooseCall !== "") updateDoc.chooseCall = String(chooseCall).trim();
     if (status !== undefined) {
       updateDoc.status = String(status).trim();
       if (status === "Closed" || status === "Completed") {

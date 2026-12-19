@@ -18,6 +18,23 @@ function getId(call) {
   return null;
 }
 
+function getCompanyBadge(chooseCall) {
+  const val = String(chooseCall || "").trim().toUpperCase();
+  if (val === "CHIMNEY_SOLUTIONS" || val === "CHIMNEY SOLUTIONS") {
+    return {
+      label: "Chimney Solutions",
+      className: "bg-blue-50 text-blue-700 border-blue-200 font-bold",
+    };
+  }
+  if (val === "TKS") {
+    return {
+      label: "TKS",
+      className: "bg-amber-50 text-amber-800 border-amber-300 font-bold",
+    };
+  }
+  return null;
+}
+
 export default function AllCalls() {
   const [calls, setCalls] = useState([]);
   const [techs, setTechs] = useState([]);
@@ -26,6 +43,8 @@ export default function AllCalls() {
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
+  const [company, setCompany] = useState("");
+  const [companyCounts, setCompanyCounts] = useState({ all: 0, chimney: 0, tks: 0 });
 
   const [editData, setEditData] = useState(null);
   const [changeTechData, setChangeTechData] = useState(null);
@@ -42,11 +61,13 @@ export default function AllCalls() {
       const finalPage = opts.page ?? page ?? 1;
       const finalQ = opts.q ?? q ?? "";
       const finalStatus = opts.status ?? status ?? "";
+      const finalCompany = opts.company ?? company ?? "";
 
       const params = new URLSearchParams({
         page: String(finalPage),
         q: finalQ,
         status: finalStatus,
+        company: finalCompany,
       });
 
       const [cRes, tRes] = await Promise.all([
@@ -85,9 +106,14 @@ export default function AllCalls() {
         }))
       );
 
+      if (cJson?.companyCounts) {
+        setCompanyCounts(cJson.companyCounts);
+      }
+
       setPage(finalPage);
       setQ(finalQ);
       setStatus(finalStatus);
+      setCompany(finalCompany);
     } catch (err) {
       console.error("LOAD ERROR:", err);
       toast.error("Failed to load calls");
@@ -243,6 +269,59 @@ export default function AllCalls() {
           </div>
         </div>
 
+        {/* COMPANY SUMMARY & 1-CLICK FILTER */}
+        <section className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2.5 sm:gap-3">
+          {[
+            {
+              key: "",
+              label: "All Customers",
+              count: companyCounts.all,
+              activeCls: "border-slate-900 bg-slate-900 text-white shadow-md",
+              idleCls: "border-gray-200 bg-white text-gray-800 hover:border-slate-300",
+            },
+            {
+              key: "CHIMNEY_SOLUTIONS",
+              label: "Chimney Solutions",
+              count: companyCounts.chimney,
+              activeCls: "border-blue-600 bg-blue-600 text-white shadow-md",
+              idleCls: "border-blue-200 bg-blue-50/60 text-blue-900 hover:border-blue-400",
+            },
+            {
+              key: "TKS",
+              label: "TKS",
+              count: companyCounts.tks,
+              activeCls: "border-amber-500 bg-amber-500 text-slate-950 shadow-md",
+              idleCls: "border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-400",
+            },
+          ].map((item) => {
+            const isSelected = company === item.key;
+            return (
+              <button
+                key={item.key || "all"}
+                type="button"
+                onClick={() => {
+                  setApplying(true);
+                  fetchData({ page: 1, q, status, company: item.key });
+                }}
+                className={`rounded-2xl border px-3.5 py-3 text-left transition active:scale-[0.98] cursor-pointer flex items-center justify-between gap-2 min-w-0 ${
+                  isSelected ? item.activeCls : item.idleCls
+                }`}
+              >
+                <span className="text-xs sm:text-sm font-bold break-words">
+                  {item.label}
+                </span>
+                <span
+                  className={`text-base sm:text-xl font-black shrink-0 ${
+                    isSelected ? "opacity-100" : "opacity-90"
+                  }`}
+                >
+                  {item.count}
+                </span>
+              </button>
+            );
+          })}
+        </section>
+
         {/* FILTERS BAR */}
         <section className="bg-white rounded-2xl shadow-sm border border-gray-100 px-4 py-3 sm:px-5 sm:py-4 flex flex-col md:flex-row gap-3 md:items-center">
           {/* Search */}
@@ -255,6 +334,17 @@ export default function AllCalls() {
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
+
+          {/* Company / Brand filter */}
+          <select
+            className="w-full md:w-48 input bg-white"
+            value={company}
+            onChange={(e) => setCompany(e.target.value)}
+          >
+            <option value="">All Brands ({companyCounts.all})</option>
+            <option value="CHIMNEY_SOLUTIONS">Chimney Solutions ({companyCounts.chimney})</option>
+            <option value="TKS">TKS ({companyCounts.tks})</option>
+          </select>
 
           {/* Status filter */}
           <select
@@ -274,7 +364,7 @@ export default function AllCalls() {
           <button
             onClick={() => {
               setApplying(true);
-              fetchData({ page: 1, q, status });
+              fetchData({ page: 1, q, status, company });
             }}
             className="w-full md:w-auto px-6 py-2.5 rounded-xl text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 active:scale-[0.98] transition shadow-sm"
             disabled={applying}
@@ -299,6 +389,7 @@ export default function AllCalls() {
                 const id = getId(call);
                 const isClosed = call.status === "Closed" || call.status === "Completed";
                 const closedTime = call.closedAt || (isClosed ? call.updatedAt : null);
+                const companyBadge = getCompanyBadge(call.chooseCall);
 
                 return (
                   <div
@@ -310,10 +401,20 @@ export default function AllCalls() {
                     <div className="flex flex-col sm:flex-row sm:justify-between gap-3">
                       {/* LEFT INFO */}
                       <div className="space-y-1 text-sm text-gray-800 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                           <p className="font-bold text-base sm:text-lg text-gray-900">
                             {call.clientName || "Unknown Client"}
                           </p>
+                          {companyBadge && (
+                            <span
+                              className={[
+                                "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border",
+                                companyBadge.className,
+                              ].join(" ")}
+                            >
+                              {companyBadge.label}
+                            </span>
+                          )}
                           {call.status && (
                             <span
                               className={[
@@ -531,21 +632,37 @@ export default function AllCalls() {
                 </div>
               </div>
 
-              <div>
-                <label className="label">Status</label>
-                <select
-                  className="input"
-                  value={editData.status || "Pending"}
-                  onChange={(e) =>
-                    setEditData({ ...editData, status: e.target.value })
-                  }
-                >
-                  <option value="Pending">Pending</option>
-                  <option value="In Process">In Process</option>
-                  <option value="Completed">Completed</option>
-                  <option value="Closed">Closed</option>
-                  <option value="Canceled">Canceled</option>
-                </select>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="label">Status</label>
+                  <select
+                    className="input"
+                    value={editData.status || "Pending"}
+                    onChange={(e) =>
+                      setEditData({ ...editData, status: e.target.value })
+                    }
+                  >
+                    <option value="Pending">Pending</option>
+                    <option value="In Process">In Process</option>
+                    <option value="Completed">Completed</option>
+                    <option value="Closed">Closed</option>
+                    <option value="Canceled">Canceled</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label">Company / Brand</label>
+                  <select
+                    className="input"
+                    value={editData.chooseCall || ""}
+                    onChange={(e) =>
+                      setEditData({ ...editData, chooseCall: e.target.value })
+                    }
+                  >
+                    <option value="">Not Set</option>
+                    <option value="CHIMNEY_SOLUTIONS">Chimney Solutions</option>
+                    <option value="TKS">TKS</option>
+                  </select>
+                </div>
               </div>
 
               <div>

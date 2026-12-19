@@ -278,6 +278,7 @@ export default function Header({ user = { role: "technician", name: "User", id: 
         { href: "/admin/technician-calls", label: "Closed / Tech Calls", icon: <FiUserCheck /> },
         { href: "/admin/payments", label: "Payments", icon: <FiDollarSign /> },
         { href: "/admin/whatsapp-reports", label: "WhatsApp Reports", icon: <FaWhatsapp className="text-[#25D366]" /> },
+        { href: "/admin/service-reminders", label: "6M / 9M Reminders", icon: <FaWhatsapp className="text-emerald-600" /> },
         { href: "/admin/backup", label: "Backup & Restore", icon: <FiDatabase /> },
         { href: "/admin/techs", label: "Technicians", icon: <FiUsers /> },
         { href: "/admin/create-tech", label: "+ Tech", icon: <FiPlus /> },
