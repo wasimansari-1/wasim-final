@@ -2,7 +2,7 @@
 const nextConfig = {
   reactStrictMode: true,
 
-  // ✅ Rewrites ensure both files served from root
+  // ✅ Rewrites ensure PWA files and Claude MCP / OAuth discovery routes resolve cleanly
   async rewrites() {
     return [
       {
@@ -12,6 +12,26 @@ const nextConfig = {
       {
         source: "/manifest.json",
         destination: "/manifest.json",
+      },
+      {
+        source: "/mcp",
+        destination: "/api/mcp",
+      },
+      {
+        source: "/.well-known/oauth-protected-resource",
+        destination: "/api/oauth/protected-resource",
+      },
+      {
+        source: "/.well-known/oauth-protected-resource/:path*",
+        destination: "/api/oauth/protected-resource",
+      },
+      {
+        source: "/.well-known/oauth-authorization-server",
+        destination: "/api/oauth/authorization-server",
+      },
+      {
+        source: "/.well-known/openid-configuration",
+        destination: "/api/oauth/authorization-server",
       },
     ];
   },
